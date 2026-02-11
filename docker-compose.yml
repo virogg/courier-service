@@ -1,0 +1,94 @@
+#version: '3'
+
+services:
+  service-courier:
+    build:
+      context: .
+      target: service
+    ports:
+      - "${COURIER_PORT}:${LOCALHOST}"
+    env_file:
+      - ./.env
+    environment:
+      - PORT=${LOCALHOST}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=${POSTGRES_PORT}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - ORDER_SERVICE_GRPC_ADDRESS=${ORDER_SERVICE_GRPC_ADDRESS}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - infrastructure_default
+      - monitoring
+  courier-worker:
+    build:
+      context: .
+      target: worker
+    env_file:
+      - ./.env
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=${POSTGRES_PORT}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - KAFKA_BROKERS=kafka:9092
+      - KAFKA_TOPIC=${KAFKA_TOPIC}
+      - KAFKA_CONSUMER_GROUP=${KAFKA_CONSUMER_GROUP}
+      - ORDER_SERVICE_GRPC_ADDRESS=${ORDER_SERVICE_GRPC_ADDRESS}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - infrastructure_default
+    restart: on-failure
+  postgres:
+    image: postgres:15            # Официальный образ PostgreSQL
+    container_name: service_courier_db   # Имя контейнера
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}          # Имя пользователя БД (берем из .env)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}  # Пароль (берем из .env)
+      POSTGRES_DB: ${POSTGRES_DB}              # База данных, создаваемая при запуске (берем из .env)
+    volumes:
+      - pgdata:/var/lib/postgresql/data        # Хранилище данных
+      - ~/.go/bin/goose:/usr/local/bin/goose   # Установка goose в контейнер для миграций
+    ports:
+      - "${POSTGRES_PORT}:5432"                # Проброс порта: хост:контейнер (хост берем из .env)
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - infrastructure_default
+  prometheus:
+    image: prom/prometheus
+    ports: [ "9090:9090" ]
+    volumes:
+      - "./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml"
+      - "prometheus-data:/prometheus"
+    networks:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana
+    ports: [ "3000:3000" ]
+    volumes:
+      - "grafana-data:/var/lib/grafana"
+    networks:
+      - monitoring
+
+volumes:
+  pgdata:                         # Объявление Named Volume
+  prometheus-data:
+  grafana-data:
+
+networks:
+  infrastructure_default:
+    external: true
+  monitoring:
+    driver: bridge
